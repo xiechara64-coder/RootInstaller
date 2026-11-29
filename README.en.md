@@ -501,7 +501,10 @@ A refusal always comes with a plain-language reason — it never silently skips.
 - Deletion is irreversible, so both entry points confirm first — count, total size, "cannot be undone";
 - The bulk dialog lists the first six file names, not just a number;
 - Nothing is preselected: a long-press selects only that row, so "enter selection mode" never means "all selected";
-- Only the **APK file** is deleted; the installed app is untouched (use "Uninstall" on the details page for that).
+- Only the **APK file** is deleted; the installed app is untouched (use "Uninstall" on the details page for that);
+- The "package is gone" page says **who deleted it**: a delete made from that page reads "you deleted this in the
+  previous step", while other cases (auto-delete after install, deletion from a file manager) keep the generic
+  "most likely the auto-delete setting" wording — mixing the two makes users think something broke.
 
 ## Same signature, different package name
 

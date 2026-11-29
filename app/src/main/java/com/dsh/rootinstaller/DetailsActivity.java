@@ -200,6 +200,11 @@ public class DetailsActivity extends Activity {
     }
 
     private void load(final String path) {
+        // 换了另一个安装包：「刚删掉的是这个」的记录就失效了，
+        // 否则那一页会错说成「你刚删的」。
+        if (userDeletedPath != null && !userDeletedPath.equals(path)) {
+            userDeletedPath = null;
+        }
         adapter.clear();
         adapter.add(InfoAdapter.Item.header("解析中…"));
         adapter.commit();
@@ -325,6 +330,15 @@ public class DetailsActivity extends Activity {
                 .show();
     }
 
+    /**
+     * 刚被用户**在本页**删掉的安装包路径。
+     *
+     * <p>「文件不在了」有好几种原因（安装成功后自动删除、在文件管理器里删掉、
+     * 刚在这里删掉），说明文字必须区分开 —— 否则用户明明是自己点的删除，
+     * 却看到「最常见的原因是设置里勾选了自动删除」，会以为出了 bug。
+     */
+    private String userDeletedPath;
+
     private void performDeleteApk(final ApkCard c) {
         setStatus("正在删除安装包…", true);
         new Thread(new Runnable() {
@@ -337,6 +351,9 @@ public class DetailsActivity extends Activity {
                         if (r.ok) {
                             // 走一遍 load()：文件没了，页面会切换到
                             // 「这个安装包已经不在了」那个分支（比停在这里更清楚）
+                            // 记下路径，让那一分支的说明写成「你刚删的」而不是
+                            // 套用「设置里勾了自动删除」的文案。
+                            userDeletedPath = c.filePath;
                             pendingStatus = "✓ " + r.message;
                             toast(r.message);
                             load(c.filePath);
@@ -350,7 +367,8 @@ public class DetailsActivity extends Activity {
         }, "apk-delete").start();
     }
 
-    private void render(ApkCard c, Map<String, Perms.Info> permTable) {        // ---- 标题区 ----
+    private void render(ApkCard c, Map<String, Perms.Info> permTable) {
+        // ---- 标题区 ----
         titleView.setText(c.label != null && c.label.length() > 0 ? c.label : c.fileName);
         subtitleView.setText(c.fileName + "   " + ApkParser.humanSize(c.fileSize));
 
@@ -395,8 +413,15 @@ public class DetailsActivity extends Activity {
                 adapter.add(InfoAdapter.Item.field("文件",
                         (c.filePath == null ? "(未知)" : c.filePath) + "（不存在）"));
                 adapter.add(InfoAdapter.Item.spacer());
+                // 说明文字要分清「谁删的」：
+                //   自己刚在本页点的删除 → 直说，别让用户以为是自己设置里开了自动删除；
+                //   其它情况 → 保留原来的通用解释（自动删除是最常见的原因）。
+                boolean selfDeleted = c.filePath != null && c.filePath.equals(userDeletedPath);
                 adapter.add(InfoAdapter.Item.field("说明",
-                        "它可能已经被删除。最常见的原因是设置里勾选了"
+                        selfDeleted
+                                ? "这是你在刚才操作里删掉的（本页「文件操作 → 删除这个安装包」）。"
+                                + "文件已经不存在，所以不能再安装；系统里已安装的版本不受影响。"
+                                : "它可能已经被删除。最常见的原因是设置里勾选了"
                                 + "「安装成功后删除安装包」—— 装完就把它删掉了，"
                                 + "这是正常的，不是出错。",
                         0xFF757575));
