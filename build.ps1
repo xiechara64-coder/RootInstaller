@@ -30,7 +30,11 @@ param(
     [string]$Keystore = "",
     [string]$KsAlias = "",
     [string]$KsPass = "",
-    [string]$KeyPass = ""
+    [string]$KeyPass = "",
+    # 版本号覆盖：不给就用 AndroidManifest.xml 里的值。
+    # 发版时由 GitHub tag 传入（v1.3.0 → 1.3.0 / 10300），见 release.yml。
+    [string]$VersionName = "",
+    [string]$VersionCode = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -336,23 +340,54 @@ if (-not (Test-Path $manifest)) { Fail "找不到 AndroidManifest.xml" }
 # 注意 **aapt 要求文件名必须就是 AndroidManifest.xml** —— 踩过：
 # 改名成 AndroidManifest-release.xml 后 aapt 直接报
 # "ERROR: No AndroidManifest.xml file found."，所以复制到独立子目录、保持原名。
+#
+# 版本号也在这里处理：
+#   默认用清单里写的 versionName / versionCode；
+#   传了 -VersionName / -VersionCode 就覆盖（发版时由 GitHub tag 传入，
+#   见 .github/workflows/release.yml）。
+# 为什么不在 aapt 命令上加 --version-code/--version-name：那些开关是否存在
+# 各 build-tools 版本不一样，改临时清单最稳，而且和 Release 的 debuggable 共用一套逻辑。
+$rawManifest = [System.IO.File]::ReadAllText($manifest, [System.Text.Encoding]::UTF8)
+$defaultName = ([regex]::Match($rawManifest, 'android:versionName\s*=\s*"([^"]+)"')).Groups[1].Value
+$defaultCode = ([regex]::Match($rawManifest, 'android:versionCode\s*=\s*"([^"]+)"')).Groups[1].Value
+if (-not $VersionName) { $VersionName = $defaultName }
+if (-not $VersionCode) { $VersionCode = $defaultCode }
+if (-not $VersionName -or -not $VersionCode) {
+    Fail "读不到版本号：清单里没有 versionName/versionCode，也没有传 -VersionName / -VersionCode"
+}
+if ($VersionCode -notmatch '^\d+$') { Fail "versionCode 必须是正整数：$VersionCode" }
+
+$manifestChanged = $false
+if ($VersionName -ne $defaultName) {
+    $rawManifest = [regex]::Replace($rawManifest,
+        '(android:versionName\s*=\s*")[^"]*(")', ('${1}' + $VersionName + '${2}'))
+    $manifestChanged = $true
+}
+if ($VersionCode -ne $defaultCode) {
+    $rawManifest = [regex]::Replace($rawManifest,
+        '(android:versionCode\s*=\s*")[^"]*(")', ('${1}' + $VersionCode + '${2}'))
+    $manifestChanged = $true
+}
 if ($Release) {
-    $relDir = Join-Path $BuildDir "release-manifest"
-    New-Item -ItemType Directory -Path $relDir -Force | Out-Null
-    $relManifest = Join-Path $relDir "AndroidManifest.xml"
-    $rawManifest = [System.IO.File]::ReadAllText($manifest, [System.Text.Encoding]::UTF8)
     if ($rawManifest -notmatch 'android:debuggable\s*=\s*"true"') {
-        Write-Host "清单里没有 debuggable=\"true\"，Release 无需改动" -ForegroundColor Yellow
+        Write-Host "清单里没有 debuggable=`"true`"，Release 无需改动" -ForegroundColor Yellow
     } else {
         $rawManifest = $rawManifest -replace 'android:debuggable\s*=\s*"true"', 'android:debuggable="false"'
+        $manifestChanged = $true
     }
-    [System.IO.File]::WriteAllText($relManifest, $rawManifest,
-        (New-Object System.Text.UTF8Encoding($false)))
-    $manifest = $relManifest
     Write-Host "构建模式: Release（清单已去掉 debuggable）"
 } else {
     Write-Host "构建模式: Debug（清单保持 debuggable=true，便于 run-as 取日志）"
 }
+if ($manifestChanged) {
+    $tmpDir = Join-Path $BuildDir "build-manifest"
+    New-Item -ItemType Directory -Path $tmpDir -Force | Out-Null
+    $tmpManifest = Join-Path $tmpDir "AndroidManifest.xml"
+    [System.IO.File]::WriteAllText($tmpManifest, $rawManifest,
+        (New-Object System.Text.UTF8Encoding($false)))
+    $manifest = $tmpManifest
+}
+Write-Host "版本: $VersionName (versionCode $VersionCode)"
 
 $rJavaPath = Join-Path $genDir "com\dsh\rootinstaller\R.java"
 

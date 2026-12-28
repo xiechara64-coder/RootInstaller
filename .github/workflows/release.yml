@@ -103,6 +103,20 @@ jobs:
           $alias = "${{ secrets.RELEASE_KEY_ALIAS }}"
           if ($alias) { $params['KsAlias'] = $alias }
 
+          # 版本号来自 tag：v1.3.0 → versionName 1.3.0，versionCode 10300
+          # （major*10000 + minor*100 + patch，保证单调递增）。
+          # 不这么做的话，发出去的新包里面还写着 versionName=1.0 / versionCode=1 ——
+          # v1.2.1 就是这样漏掉的，所以这里和 Verify 步骤都要钉住。
+          $tagName = "${{ steps.meta.outputs.tag }}"
+          $ver = $tagName.TrimStart('v', 'V')
+          if ($ver -notmatch '^(\d+)\.(\d+)\.(\d+)$') {
+            throw "tag 不是 X.Y.Z 形式：$tagName（没法当作 versionName 用）"
+          }
+          $vCode = ([int]$Matches[1]) * 10000 + ([int]$Matches[2]) * 100 + [int]$Matches[3]
+          $params['VersionName'] = $ver
+          $params['VersionCode'] = "$vCode"
+          Write-Host "发布版本: versionName=$ver versionCode=$vCode"
+
           & ./build.ps1 -Release @params *>&1 | Tee-Object -FilePath $log
           $code = $LASTEXITCODE
           if ($code -ne 0) {
@@ -148,7 +162,28 @@ jobs:
             if ($manifest -match 'debuggable.*0xffffffff') {
               throw "发布包仍是 android:debuggable=true"
             }
-            Write-Host "签名方案 v1/v2/v3 全部通过，debuggable=false ✓"
+
+            # 3) 包内版本号必须和 tag 对得上（v1.2.1 发出去时里面还是 1.0 / 1，这里钉住）
+            $tagName = "${{ steps.meta.outputs.tag }}"
+            $expectedName = $tagName.TrimStart('v', 'V')
+            $mm = [regex]::Match($expectedName, '^(\d+)\.(\d+)\.(\d+)$')
+            if (-not $mm.Success) { throw "tag 不是 X.Y.Z 形式：$tagName" }
+            $expectedCode = ([int]$mm.Groups[1].Value) * 10000 + ([int]$mm.Groups[2].Value) * 100 + [int]$mm.Groups[3].Value
+            $badging = Join-Path $env:RUNNER_TEMP 'badging.txt'
+            & cmd.exe /c "`"$bt\aapt.exe`" dump badging `"$apk`" > `"$badging`" 2>&1"
+            $badge = Get-Content $badging -Raw
+            $nameHit = [regex]::Match($badge, "versionName='([^']*)'")
+            $codeHit = [regex]::Match($badge, "versionCode='([^']*)'")
+            $actualName = if ($nameHit.Success) { $nameHit.Groups[1].Value } else { "(未读到)" }
+            $actualCode = if ($codeHit.Success) { $codeHit.Groups[1].Value } else { "(未读到)" }
+            Write-Host "包内版本: versionName=$actualName versionCode=$actualCode（期望 $expectedName / $expectedCode）"
+            if ($actualName -ne $expectedName) {
+              throw "APK 的 versionName 是 $actualName，但 tag 是 $tagName（期望 $expectedName）"
+            }
+            if ($actualCode -ne "$expectedCode") {
+              throw "APK 的 versionCode 是 $actualCode，应为 $expectedCode"
+            }
+            Write-Host "签名方案 v1/v2/v3 全部通过，debuggable=false，版本号与 tag 一致 ✓"
           } catch {
             $msg = $_.Exception.Message -replace '%', '%25' -replace "`r", '' -replace "`n", '%0A'
             Write-Host "::error::release 校验失败：$msg"

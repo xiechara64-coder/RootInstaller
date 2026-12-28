@@ -319,6 +319,13 @@ command line; you can also pass `-KsPass`). `-Release` rebuilds the manifest wit
 `android:debuggable="false"` and enables v1 + v2 + v3 signatures, then prints the
 `apksigner verify --verbose --print-certs` summary.
 
+**Version numbers (since v1.3.0):** `versionName` = the tag without `v` (e.g. `1.3.0`), and
+`versionCode = major*10000 + minor*100 + patch` (e.g. `10300`). `release.yml` derives both from
+the tag and passes `-VersionName` / `-VersionCode` to `build.ps1` (which rewrites a temporary
+copy of the manifest, never the source file). The Verify step then checks the packaged values
+with `aapt dump badging` and fails on a mismatch — v1.2.1 was shipped with 1.0 / 1 inside, which
+is why that check exists. For local debug builds the values come from `AndroidManifest.xml`.
+
 ### CI
 
 | Workflow | Trigger | What it does |
@@ -659,7 +666,9 @@ the feature was added; "About" is always last.
 | APK list sorting | by time | time / name / size / permission risk |
 | Permission list sorting | by risk | risk / name / declaration order |
 | Clear parse cache | — | Shows current usage (e.g. "1.4 MB / 154 entries") and clears it; automatic eviction runs anyway (600 entries / 8 MB, LRU, orphan sweep) |
-| About | — | Icon, version, device and ROM info |
+| About | — | Icon, version, device and ROM info, and a **clickable GitHub repository link** |
+
+<img src="docs/screenshots/about.png" width="260" alt="About dialog: version 1.3.0 (versionCode 10300) and a clickable GitHub repository link">
 
 ---
 
@@ -669,7 +678,8 @@ the feature was added; "About" is always last.
 |---|---|
 | 4.0.3–4.2 (API 15–17) | Compiles and should run; not tested on hardware |
 | **4.3 (API 18)** | **Fully tested** on a Huawei C8816D |
-| 4.4+ | Not a target; behavior unverified |
+| 4.4 – 5.1 (API 19–22) | Should work; **5.0.2 tested on an EEBBK S2** in v1.3.0 (that device exposed two bugs: duplicated scan entries and a double overflow button, both fixed) |
+| 6.0+ (API 23+) | Not a target; unverified |
 
 The code compiles to **bytecode level 8** and avoids Java 8 language features (lambdas,
 streams) to stay friendlier to old toolchains.

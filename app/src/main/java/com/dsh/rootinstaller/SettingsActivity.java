@@ -385,6 +385,27 @@ public class SettingsActivity extends Activity {
         desc.setPadding(0, dp(14), 0, 0);
         box.addView(desc);
 
+        // 项目地址：可点击打开浏览器（方便反馈问题时直接点进来）
+        final String repoUrl = "https://github.com/xiechara64-coder/RootInstaller";
+        TextView link = new TextView(this);
+        link.setText("GitHub 仓库：\n" + repoUrl);
+        link.setTextSize(13f);
+        link.setTextColor(0xFF1565C0);
+        link.setPadding(0, dp(12), 0, 0);
+        link.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                try {
+                    startActivity(new android.content.Intent(
+                            android.content.Intent.ACTION_VIEW,
+                            android.net.Uri.parse(repoUrl)));
+                } catch (Throwable t) {
+                    toast("没有可用的浏览器：" + repoUrl);
+                }
+            }
+        });
+        box.addView(link);
+
         new AlertDialog.Builder(this)
                 .setTitle("关于")
                 .setView(box)

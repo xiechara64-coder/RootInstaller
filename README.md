@@ -329,6 +329,13 @@ $env:KS_PASS = "你的密钥库密码"        # 也可以改用 -KsPass 参数
 | `-KsPass` | 密钥库密码。不给读环境变量 `KS_PASS`（避免密码留在命令历史里） |
 | `-KeyPass` | 私钥密码。不给读 `KEY_PASS`，再不给就用 `KsPass` |
 | `-Release` | **把清单里的 `debuggable` 改成 false**，并启用 v1+v2+v3 签名 |
+| `-VersionName` / `-VersionCode` | 覆盖包内版本号（默认取清单里的值）；发版时由 tag 传入 |
+
+> **版本号规则（v1.3.0 起）**：`versionName` = tag 去掉 `v`（如 `1.3.0`），
+> `versionCode = major×10000 + minor×100 + patch`（如 10300）。
+> release workflow 把它传给 `build.ps1`，并在 Verify 步骤用 `aapt dump badging` 核对包内版本 ——
+> v1.2.1 发出去时包里还写着 1.0 / 1，就是在这一步补上的检查。
+> 日常改代码时同步改 `AndroidManifest.xml` 和 `app/build.gradle`（调试构建用清单里的值）。
 
 构建结束会打印实际生效的签名方案与证书指纹，用来核对"这个包到底是哪把钥匙签的"：
 
@@ -998,6 +1005,9 @@ adb shell su -c "am start -n com.dsh.rootinstaller/.CrashTestActivity"
 | **「最低系统要求提高了」永远不显示** | 已装应用的 minSdk 原本用反射读 `ApplicationInfo.minSdkVersion`，但**这个字段是 API 24 才加进 `ApplicationInfo` 的** —— Android 4.3 上根本没有，反射静默返回 -1；上层判成「未知」就整段不显示。表面上只是「没提示」，分不清是「真没变」还是「没读到」 | 改成读**已装应用的 APK 清单**（`readInstalledSdk()`，复用现成的 AXML 解析，不复制文件），反射只作兜底。实测从 `已装 minSdk=-1` 变成 `18`，方向正确判为「提高」 |
 | **勾了「安装成功后删除安装包」，装完详情页却显示「无法解析」** | `load()` 是**异步**的（后台线程解析），而 `deleteApkIfRequested()` 紧接着同步执行 —— 等后台线程真正读文件时它已经被删了 | 调整顺序：**先删、再决定要不要重新解析**；文件已删就不解析，并显示「这个安装包已经不在了」（顺带说明这正是勾选删除安装包后的正常结果） |
 | **构建时报 `The command line is too long.`（d8 步骤）** | 原来把 100 多个 `.class` 路径直接拼进 d8 命令行。旧注释还写着「约 2000 字符，远低于 8191 上限」，结果类数涨到 101 个就真超了 —— 这类故障会随工程变大突然出现，和代码对不对无关 | 改用 d8 的 `@argfile`。注意 `@` 前缀**不能被引号包住**（cmd 会剥掉引号，d8 就把它当普通参数，报 `Error in flag file argument: '@'`），所以给 `Invoke-Tool` 加了 `-RawArguments` 走不加引号的路径 |
+| **Android 5.0 上每个 APK 出现两次、右上角两个「⋮」（EEBBK S2 实测）** | ① /sdcard 与 /storage/emulated/0 未被去重：这台 ROM 上 /sdcard → /storage/emulated/legacy → /mnt/shell/emulated/0，而 /storage/emulated/0 是同一内容的另一种挂载名；getCanonicalPath() 只解符号链接、解不开，于是同一张卡被扫两遍（54 个候选 = 27×2）。② Android 5.0 起 ActionBar **无论有没有实体菜单键都会画溢出按钮**，而 S2 上 hasPermanentMenuKey() 返回 true，按 4.3 时代的规则又显示了自绘入口 | 文件去重改用「文件身份」：API 21+ 用 ndroid.system.Os.stat 的 (st_dev, st_ino)（S2 上两条路径的 inode 都是 3091991304），旧系统退回规范路径；菜单判断加「API ≥ 21 一律视为系统会画溢出按钮」。真机复核：去重生效: 54 -> 27、只剩一个 ⋮ |
+| **v1.2.1 发出去的包版本号还是 1.0 / 1** | AndroidManifest.xml 从第一版起就没改过；发布流程只改了文件名和 Release 标题，没把 tag 写进包里 | 清单升到 1.3.0 / 10300；uild.ps1 新增 -VersionName/-VersionCode（改写构建用临时清单，不动源文件）；
+elease.yml 从 tag 推导（v1.3.0 → 1.3.0 / 10300），Verify 步骤用 apt dump badging 比对包内版本，不一致直接失败 |
 
 ---
 
@@ -1133,7 +1143,9 @@ lrwxrwxrwx  mnt/sdcard -> /storage/sdcard0
 | **安装包列表排序方式** | 按时间 | 按时间（最近在前）／按名称／按体积（大的在前）／按权限风险（高的在前） |
 | **权限列表排序方式** | 按风险等级 | 按风险等级（危险→普通→签名级→无说明）／按名称字母顺序／按安装包声明顺序 |
 | **清除解析缓存** | — | 显示当前占用（如「1.4 MB / 154 项」），点一下清空。缓存里同时存着解析结果和图标，会自动淘汰（600 项 / 8 MB、LRU），这个入口用于「怀疑显示不对」时手动兜底 |
-| **关于 RootInstaller** | — | 图标 + 应用名称 + 版本号（versionName / versionCode）+ 设备与 ROM 信息 |
+| **关于 RootInstaller** | — | 图标 + 应用名称 + 版本号（versionName / versionCode）+ 设备与 ROM 信息 + **GitHub 仓库地址（可点击打开浏览器）** |
+
+<img src="docs/screenshots/about.png" width="260" alt="关于页：版本 1.3.0（versionCode 10300）与可点击的 GitHub 仓库地址">
 
 关于**安装包列表排序**：原本这个顺序是**隐式**的 —— 磁盘扫描出来是
 「内部存储 → SD 卡」，每个存储卷内部又是目录遍历顺序，
@@ -2032,6 +2044,21 @@ anchor.setVisible(!systemShows);
 菜单入口[主界面] 实体菜单键=true，系统溢出=false，自绘入口=显示
 ```
 
+### 后续：Android 5.0 又打了一次脸（v1.3.0）
+
+EEBBK S2 / Android 5.0.2 上又出现两个「⋮」，而日志写的是
+`实体菜单键=true，系统溢出=false，自绘入口=显示` —— 也就是说系统**照样画了**溢出按钮。
+
+原因：从 Android 5.0 起，ActionBar 的溢出按钮与实体菜单键无关，一律显示；
+`!hasPermanentMenuKey()` 这条规则只在 4.x 上成立。修法是加版本判断：
+
+```java
+if (Build.VERSION.SDK_INT >= 21) return true;   // 系统一定会画
+return !hasPermanentMenuKey(activity);
+```
+
+修复后 S2 的日志变成 `实体菜单键=true，系统溢出=true，自绘入口=隐藏（交给系统）`，
+截图只剩一个 ⋮。
 ### 验证：两台真机互为反证
 
 手上正好有两台，而且**一台有实体键、一台没有**，刚好把两个分支都钉住了。
@@ -2192,7 +2219,7 @@ android.app.Notification.setLatestEventInfo    API 19 有 → API 37 无（API 2
 |---|---|---|
 | **4.0.3 – 4.2** | 15–17 | 代码里没有用到任何高于 API 15 的 API（`getExternalFilesDirs` 有反射 + 版本判断兜底），**理论上可用，但未验证**。`android:exported="true"` 在旧 build-tools 上可能被 aapt 报未知属性 |
 | **4.3** | 18 | **已完整验证**，开发与测试都在这个版本 |
-| **4.4 – 5.1** | 19–22 | 应可正常使用。`targetSdkVersion=18` 会让系统以旧版兼容模式运行 |
+| **4.4 – 5.1** | 19–22 | 应可正常使用。`targetSdkVersion=18` 会让系统以旧版兼容模式运行。**5.0.2 已在 EEBBK S2 上实测**（v1.3.0 修了它上面的两个问题：重复扫描、双溢出按钮） |
 | **6.0 – 6.0.1** | 23 | 安装/卸载仍可用，但**扫描列表会失败**：读外部存储的 APK 需要运行时权限，`targetSdk<23` 时系统会在安装时一次性授予，**能工作**；但通知那处必须在 API 23+ 分支（已修） |
 | **7.0 – 9** | 24–28 | `getPackageArchiveInfo` 从 API 24 起才支持读外部存储的包，图标与名称解析**反而更好**。但 `file://` 类型的 intent 会触发 `FileUriExposedException`（那是调用方应用的问题） |
 | **10 及以上** | 29+ | **核心功能会大幅受限**：分区存储（Scoped Storage）让「扫描并读取其他应用的 APK」基本不可行；`getExternalStorageDirectory` 已废弃；后台启动 Activity 受限制；前台服务需要通知渠道（`targetSdk<26` 可暂时豁免） |

@@ -57,6 +57,13 @@ public final class ActionBarHelper {
             // 没有 ActionBar，系统的溢出按钮自然也无从谈起
             return false;
         }
+        // Android 5.0 起，ActionBar 的溢出按钮**和实体菜单键无关**，一律会画。
+        // 实测 EEBBK S2（Android 5.0.2）：hasPermanentMenuKey() 返回 true，
+        // 系统照样在 ActionBar 上画了溢出按钮；按 4.3 时代的规则会同时显示
+        // 我们自绘的入口 → 右上角出现两个「⋮」。
+        if (android.os.Build.VERSION.SDK_INT >= 21) {
+            return true;
+        }
         return !hasPermanentMenuKey(activity);
     }
 

@@ -618,8 +618,11 @@ public class MainActivity extends ListActivity {
             }
             long costFind = System.currentTimeMillis() - tFind;
 
-            // 兜底再去重一次：以防某两张卡之间有交叉挂载之类的情况
-            final List<String> uniq = Paths.dedupe(files);
+            // 兜底再去重一次：以防某两张卡之间有交叉挂载之类的情况。
+            // 用「文件身份」（API 21+ 是 stat 的 dev+inode）而不是规范路径 ——
+            // Android 5.0 上 /sdcard 与 /storage/emulated/0 是同一目录的两种挂载名，
+            // getCanonicalPath() 解不开，会把每个 APK 扫成两份（S2 实测 27×2）。
+            final List<String> uniq = Paths.dedupeFiles(files);
             if (uniq.size() != files.size()) {
                 Log.i("去重生效: " + files.size() + " -> " + uniq.size());
             }

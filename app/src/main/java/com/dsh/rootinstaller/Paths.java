@@ -251,6 +251,77 @@ public final class Paths {
     }
 
     /**
+     * 文件身份：用来判断「两条不同写法的路径是不是同一个文件」。
+     *
+     * <p>为什么单靠 {@link #canonical} 不够：Android 5.0 上
+     * {@code /sdcard} 指向 {@code /storage/emulated/legacy}，再指向
+     * {@code /mnt/shell/emulated/0}；而 {@code /storage/emulated/0} 是同一份内容
+     * 挂出来的另一个名字（不是符号链接）。Java 的 getCanonicalPath() 只能解析
+     * 符号链接，解不开这种「同一目录多个挂载名」，于是同一张卡被当成两块，
+     * 每个 APK 出现两次（EEBBK S2 实测：54 个候选 = 27 × 2，列表里每个应用成双成对）。
+     *
+     * <p>所以 API 21+ 优先用 stat 的 {@code (st_dev, st_ino)}：同一文件不管从哪个
+     * 路径访问，这两个值都一样（S2 实测两条路径的 inode 都是 3091991304）。
+     * 拿不到（API < 21 或反射失败）再退回规范路径。
+     */
+    public static String identityOf(String path) {
+        if (path == null) {
+            return "";
+        }
+        if (Build.VERSION.SDK_INT >= 21) {
+            try {
+                Class<?> os = Class.forName("android.system.Os");
+                java.lang.reflect.Method stat = os.getMethod("stat", String.class);
+                Object st = stat.invoke(null, path);
+                if (st != null) {
+                    Class<?> c = st.getClass();
+                    long dev = c.getField("st_dev").getLong(st);
+                    long ino = c.getField("st_ino").getLong(st);
+                    return "i:" + dev + ":" + ino;
+                }
+            } catch (Throwable t) {
+                // 退回规范路径
+            }
+        }
+        return "p:" + canonical(path);
+    }
+
+    /**
+     * 按「文件身份」去重（同一个文件只留一条）。
+     *
+     * <p>保留哪一条的规则：优先保留落在主外部存储（{@link #primaryExternal()}）下的写法，
+     * 这样后面的 isOnSdCard / storageRootOf 还能靠路径前缀判断；其余取较短的写法。
+     */
+    public static List<String> dedupeFiles(List<String> paths) {
+        if (paths == null) {
+            return new ArrayList<String>();
+        }
+        String primary = primaryExternal() + "/";
+        java.util.LinkedHashMap<String, String> best =
+                new java.util.LinkedHashMap<String, String>();
+        for (int i = 0; i < paths.size(); i++) {
+            String p = paths.get(i);
+            if (p == null) {
+                continue;
+            }
+            String key = identityOf(p);
+            String existing = best.get(key);
+            if (existing == null) {
+                best.put(key, p);
+            } else {
+                boolean curPrimary = p.startsWith(primary);
+                boolean exPrimary = existing.startsWith(primary);
+                if (curPrimary && !exPrimary) {
+                    best.put(key, p);
+                } else if (curPrimary == exPrimary && p.length() < existing.length()) {
+                    best.put(key, p);
+                }
+            }
+        }
+        return new ArrayList<String>(best.values());
+    }
+
+    /**
      * 对路径列表按「规范路径」去重，保留每一组里最短的那个写法。
      *
      * 保留最短写法是因为用户看起来更顺眼（/sdcard/xx.apk 比
